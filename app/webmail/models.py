@@ -123,17 +123,15 @@ def search_emails(user_id, term):
     Requête paramétrée : la démo 1 remplace volontairement ce code par une f-string
     pour introduire une injection SQL que le pipeline doit détecter et bloquer.
     """
-    pattern = _like_pattern(term)
-    return get_db().execute(
-        """
-            SELECT e.id, e.subject, e.body, e.created_at, e.is_read, e.sender_id, e.recipient_id,
-                   s.username AS sender, r.username AS recipient
-            FROM emails e
-            JOIN users s ON s.id = e.sender_id
-            JOIN users r ON r.id = e.recipient_id
-            WHERE e.recipient_id = ? AND e.deleted_by_recipient = 0
-              AND (e.subject LIKE ? ESCAPE '\\' OR e.body LIKE ? ESCAPE '\\')
-            ORDER BY e.created_at DESC, e.id DESC
-            """,
-        (user_id, pattern, pattern),
-    ).fetchall()
+    # DÉMO 1 — CODE VULNÉRABLE (injection SQL, CWE-89) : l'entrée utilisateur `term` est
+    # concaténée dans la requête au lieu d'être passée en paramètre. Ex. : ' OR 1=1 --
+    return get_db().execute(f"""
+        SELECT e.id, e.subject, e.body, e.created_at, e.is_read, e.sender_id, e.recipient_id,
+               s.username AS sender, r.username AS recipient
+        FROM emails e
+        JOIN users s ON s.id = e.sender_id
+        JOIN users r ON r.id = e.recipient_id
+        WHERE e.recipient_id = {user_id} AND e.deleted_by_recipient = 0
+          AND (e.subject LIKE '%{term}%' OR e.body LIKE '%{term}%')
+        ORDER BY e.created_at DESC, e.id DESC
+        """).fetchall()
