@@ -1,0 +1,4 @@
+# Outils de sécurité Python utilisés par la CI (versions épinglées, vérifiées le 2026-12-09).
+# Séparés de requirements.txt : ils ne font pas partie de l'image de l'application.
+bandit[sarif]==1.9.4
+pip-audit==2.10.1
