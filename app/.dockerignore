@@ -1,0 +1,15 @@
+# Seul le code d'exécution entre dans l'image (surface d'attaque minimale).
+tests/
+instance/
+*.db
+*.sqlite*
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.ruff_cache/
+.coverage
+coverage.xml
+requirements-dev.txt
+pyproject.toml
+Dockerfile
+.dockerignore
