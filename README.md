@@ -111,7 +111,7 @@ Tous les ports sont publiés sur `127.0.0.1` uniquement. Arrêt : `.\scripts\dow
 | + | Alerte de bout en bout | `.\scripts\test-alert.ps1` lance une rafale de logins échoués : `LoginBruteForce` part dans Alertmanager, puis arrive en e-mail dans Mailpit. Le rate limiting est visible (429). |
 | + | Sécurité dans Grafana | Dashboard **Sécurité DevSecOps** : statut du gate, vulnérabilités par outil et sévérité, exceptions, âge du scan, logins échoués. |
 
-Exemple réel : la PR de démonstration #1 est bloquée par le gate (https://github.com/Refka286/secure-webmail/pull/1).
+Résultat : la PR de démonstration est bloquée par le gate (job `security-gate` rouge, merge impossible).
 
 ## Politique de sécurité
 
