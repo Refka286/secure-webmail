@@ -15,7 +15,13 @@ function Show-Check($ok, $label) {
 function Get-Csrf($html) { ([regex]'name="csrf_token" value="([^"]+)"').Match($html).Groups[1].Value }
 
 Write-Host "1. Cibles Prometheus" -ForegroundColor Cyan
-$targets = (Invoke-RestMethod "$prom/api/v1/targets").data.activeTargets
+# L'état d'une cible est celui de son dernier scrape (toutes les 15 s) : juste après un
+# démarrage il peut être périmé. On laisse jusqu'à 45 s aux cibles pour se stabiliser.
+foreach ($i in 1..9) {
+    $targets = (Invoke-RestMethod "$prom/api/v1/targets").data.activeTargets
+    if (-not ($targets | Where-Object health -ne 'up')) { break }
+    Start-Sleep 5
+}
 foreach ($t in $targets | Sort-Object { $_.labels.job }) {
     Show-Check ($t.health -eq 'up') ("{0,-18} {1}" -f $t.labels.job, $t.scrapeUrl)
 }
