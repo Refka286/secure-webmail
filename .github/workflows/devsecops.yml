@@ -1,0 +1,414 @@
+# Pipeline DevSecOps du Webmail.
+#
+#   secrets ─┐
+#   sast ────┤
+#   sca ─────┼─► build (+ Trivy image) ─► dast (déploiement de test + ZAP) ─┐
+#   test ────┘                                                               ├─► security-gate
+#   (tous les jobs) ─────────────────────────────────────────────────────────┘
+#
+# Principes :
+# - les scanners PRODUISENT des rapports, ils n'échouent pas sur une vulnérabilité :
+#   la décision est centralisée dans security-gate (security/gate.py + policy.yaml en phase 4) ;
+#   un scanner qui plante (rapport absent/invalide) fait en revanche échouer son job ;
+# - actions épinglées par SHA de commit (immuable, contrairement à un tag) ; images par version ;
+# - permissions minimales, accordées job par job ;
+# - l'image est construite UNE fois puis transmise (docker save/load) : on scanne et on attaque
+#   exactement le même artefact, sans rebuild ni retéléchargement.
+name: devsecops
+
+on:
+  push:
+    branches: ["**"]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+# Un seul run à la fois par branche / PR : un nouveau push annule le run précédent.
+concurrency:
+  group: devsecops-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+# Par défaut : aucun droit. Chaque job déclare ce dont il a besoin.
+permissions: {}
+
+env:
+  PYTHON_VERSION: "3.14"
+  IMAGE: secure-webmail:ci
+  GITLEAKS_IMAGE: zricethezav/gitleaks:v8.30.1
+  SEMGREP_IMAGE: semgrep/semgrep:1.188.0
+  TRIVY_IMAGE: aquasec/trivy:0.77.0
+  ZAP_IMAGE: zaproxy/zap-stable:2.17.1
+  REPORT_RETENTION_DAYS: 14
+
+jobs:
+  # ---------------------------------------------------------------- 1. Secret scanning
+  secrets:
+    name: secrets (gitleaks)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      security-events: write       # upload SARIF vers l'onglet Security
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0             # TOUT l'historique : un secret supprimé reste dans git
+          persist-credentials: false
+
+      - name: Gitleaks (historique complet)
+        run: |
+          mkdir -p reports
+          # --exit-code 0 : on produit le rapport ; c'est le gate qui décide.
+          # --redact : la valeur du secret n'apparaît jamais dans les rapports ni les logs.
+          docker run --rm --user "$(id -u):$(id -g)" -v "$PWD:/repo" "$GITLEAKS_IMAGE" \
+            git /repo --config /repo/.gitleaks.toml --redact --exit-code 0 \
+            --report-format sarif --report-path /repo/reports/gitleaks.sarif
+          test -s reports/gitleaks.sarif
+          echo "Gitleaks : $(jq '[.runs[].results[]] | length' reports/gitleaks.sarif) secret(s) détecté(s)" >> "$GITHUB_STEP_SUMMARY"
+
+      - uses: github/codeql-action/upload-sarif@819595899d1cfe1cc8699600736abce75d59edb3 # v4.39.6
+        if: always() && hashFiles('reports/gitleaks.sarif') != ''
+        with:
+          sarif_file: reports/gitleaks.sarif
+          category: gitleaks
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: reports-secrets
+          path: reports/
+          retention-days: ${{ env.REPORT_RETENTION_DAYS }}
+
+  # ---------------------------------------------------------------- 2. SAST
+  sast:
+    name: sast (semgrep + bandit)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      security-events: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Semgrep (python, flask, owasp-top-ten, secrets)
+        run: |
+          mkdir -p reports
+          docker run --rm --user "$(id -u):$(id -g)" -e HOME=/tmp -v "$PWD:/src" -w /src \
+            "$SEMGREP_IMAGE" semgrep scan --metrics=off \
+            --config p/python --config p/flask --config p/owasp-top-ten --config p/secrets \
+            --sarif-output=reports/semgrep.sarif --json-output=reports/semgrep.json .
+          test -s reports/semgrep.json
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+          cache: pip
+          cache-dependency-path: security/requirements-tools.txt
+
+      - name: Bandit
+        run: |
+          python -m pip install --disable-pip-version-check -q -r security/requirements-tools.txt
+          # Deux formats : SARIF pour GitHub, JSON (plus riche : CWE, confiance) pour le gate.
+          python -m bandit -r app/webmail -f json -o reports/bandit.json --exit-zero
+          python -m bandit -r app/webmail -f sarif -o reports/bandit.sarif --exit-zero
+          echo "Semgrep : $(jq '.results | length' reports/semgrep.json) résultat(s) — Bandit : $(jq '.results | length' reports/bandit.json) résultat(s)" >> "$GITHUB_STEP_SUMMARY"
+
+      - uses: github/codeql-action/upload-sarif@819595899d1cfe1cc8699600736abce75d59edb3 # v4.39.6
+        if: always() && hashFiles('reports/semgrep.sarif') != ''
+        with:
+          sarif_file: reports/semgrep.sarif
+          category: semgrep
+
+      - uses: github/codeql-action/upload-sarif@819595899d1cfe1cc8699600736abce75d59edb3 # v4.39.6
+        if: always() && hashFiles('reports/bandit.sarif') != ''
+        with:
+          sarif_file: reports/bandit.sarif
+          category: bandit
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: reports-sast
+          path: reports/
+          retention-days: ${{ env.REPORT_RETENTION_DAYS }}
+
+  # ---------------------------------------------------------------- 3. SCA + SBOM
+  sca:
+    name: sca (pip-audit + trivy fs + sbom)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      security-events: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+          cache: pip
+          cache-dependency-path: |
+            security/requirements-tools.txt
+            app/requirements.txt
+
+      - name: pip-audit (base OSV / PyPI Advisory)
+        run: |
+          mkdir -p reports
+          python -m pip install --disable-pip-version-check -q -r security/requirements-tools.txt
+          # Code retour 1 = vulnérabilités trouvées (le gate décidera). Toute autre erreur
+          # (réseau, requirements illisible) fait échouer le job : rapport absent.
+          python -m pip_audit -r app/requirements.txt --progress-spinner off \
+            --format json --output reports/pip-audit.json || [ $? -eq 1 ]
+          test -s reports/pip-audit.json
+
+      # Base de vulnérabilités Trivy mise en cache (1 téléchargement par jour au lieu d'un par job).
+      - name: Date du jour (clé de cache Trivy)
+        id: date
+        run: echo "day=$(date -u +%Y-%m-%d)" >> "$GITHUB_OUTPUT"
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .trivy-cache
+          key: trivy-db-${{ steps.date.outputs.day }}
+          restore-keys: trivy-db-
+
+      - name: Trivy fs (dépendances + mauvaises configurations Dockerfile) et SBOM
+        run: |
+          mkdir -p .trivy-cache
+          trivy() { docker run --rm --user "$(id -u):$(id -g)" -v "$PWD:/src" -w /src \
+                      "$TRIVY_IMAGE" --cache-dir /src/.trivy-cache "$@"; }
+          trivy fs --scanners vuln,misconfig --skip-dirs .trivy-cache --skip-dirs .git \
+            --format json --output reports/trivy-fs.json .
+          trivy convert --format sarif --output reports/trivy-fs.sarif reports/trivy-fs.json
+          # SBOM CycloneDX du code source (inventaire des dépendances déclarées).
+          trivy fs --skip-dirs .trivy-cache --format cyclonedx --output reports/sbom-source.cdx.json .
+          test -s reports/trivy-fs.json && test -s reports/sbom-source.cdx.json
+          echo "pip-audit : $(jq '[.dependencies[].vulns[]] | length' reports/pip-audit.json) vuln. — Trivy fs : $(jq '[.Results[]?.Vulnerabilities[]?] | length' reports/trivy-fs.json) vuln., $(jq '[.Results[]?.Misconfigurations[]? | select(.Status==\"FAIL\")] | length' reports/trivy-fs.json) misconfig." >> "$GITHUB_STEP_SUMMARY"
+
+      - uses: github/codeql-action/upload-sarif@819595899d1cfe1cc8699600736abce75d59edb3 # v4.39.6
+        if: always() && hashFiles('reports/trivy-fs.sarif') != ''
+        with:
+          sarif_file: reports/trivy-fs.sarif
+          category: trivy-fs
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: reports-sca
+          path: reports/
+          retention-days: ${{ env.REPORT_RETENTION_DAYS }}
+
+  # ---------------------------------------------------------------- 4. Lint + tests
+  test:
+    name: test (ruff + pytest)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+          cache: pip
+          cache-dependency-path: app/requirements*.txt
+
+      - name: Installation
+        run: python -m pip install --disable-pip-version-check -q -r app/requirements-dev.txt
+
+      - name: Lint (ruff, règles de sécurité S incluses)
+        working-directory: app
+        run: python -m ruff check --output-format=github .
+
+      - name: Tests + couverture
+        working-directory: app
+        run: |
+          mkdir -p ../reports
+          python -m pytest --cov --cov-report=term --cov-report=xml:../reports/coverage.xml \
+            --junitxml=../reports/junit.xml
+          python - <<'EOF' >> "$GITHUB_STEP_SUMMARY"
+          import xml.etree.ElementTree as ET
+          rate = float(ET.parse("../reports/coverage.xml").getroot().get("line-rate")) * 100
+          print(f"Tests : OK — couverture des lignes : {rate:.1f} %")
+          EOF
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: reports-test
+          path: reports/
+          retention-days: ${{ env.REPORT_RETENTION_DAYS }}
+
+  # ---------------------------------------------------------------- 5. Build + scan d'image
+  build:
+    name: build + trivy image
+    needs: [secrets, sast, sca, test]   # ne s'exécute que si les 4 contrôles amont ont réussi
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      security-events: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Build de l'image
+        run: |
+          docker build --pull --label "org.opencontainers.image.revision=$GITHUB_SHA" \
+            -t "$IMAGE" app
+          docker save "$IMAGE" -o image.tar
+          docker image ls "$IMAGE" --format 'Image : {{.Repository}}:{{.Tag}} — {{.Size}}' >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Date du jour (clé de cache Trivy)
+        id: date
+        run: echo "day=$(date -u +%Y-%m-%d)" >> "$GITHUB_OUTPUT"
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .trivy-cache
+          key: trivy-db-${{ steps.date.outputs.day }}
+          restore-keys: trivy-db-
+
+      - name: Trivy image (OS + paquets Python) et SBOM de l'image
+        run: |
+          mkdir -p reports .trivy-cache
+          trivy() { docker run --rm --user "$(id -u):$(id -g)" -v "$PWD:/src" -w /src \
+                      "$TRIVY_IMAGE" --cache-dir /src/.trivy-cache "$@"; }
+          # Analyse de l'archive (docker save) : pas besoin d'exposer le socket Docker à Trivy.
+          trivy image --input image.tar --scanners vuln --format json --output reports/trivy-image.json
+          trivy convert --format sarif --output reports/trivy-image.sarif reports/trivy-image.json
+          trivy image --input image.tar --format cyclonedx --output reports/sbom-image.cdx.json
+          test -s reports/trivy-image.json
+          echo "Trivy image : $(jq '[.Results[]?.Vulnerabilities[]? | select(.Severity==\"CRITICAL\")] | length' reports/trivy-image.json) CRITICAL, $(jq '[.Results[]?.Vulnerabilities[]? | select(.Severity==\"HIGH\")] | length' reports/trivy-image.json) HIGH" >> "$GITHUB_STEP_SUMMARY"
+
+      - uses: github/codeql-action/upload-sarif@819595899d1cfe1cc8699600736abce75d59edb3 # v4.39.6
+        if: always() && hashFiles('reports/trivy-image.sarif') != ''
+        with:
+          sarif_file: reports/trivy-image.sarif
+          category: trivy-image
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: reports-image
+          path: reports/
+          retention-days: ${{ env.REPORT_RETENTION_DAYS }}
+
+      # Image transmise au job DAST : rétention courte, elle ne sert qu'à ce run.
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: image
+          path: image.tar
+          retention-days: 1
+          compression-level: 6
+
+  # ---------------------------------------------------------------- 6 + 7. Déploiement de test + DAST
+  # Un seul job : l'application tourne DANS le runner, ZAP doit donc s'exécuter sur la même machine.
+  dast:
+    name: deploy-test + dast (zap baseline)
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: image
+
+      - name: Déploiement de test (docker compose)
+        run: |
+          docker load -i image.tar
+          # Secrets éphémères propres à ce run, masqués dans les logs.
+          SECRET_KEY=$(openssl rand -hex 32); SEED_PASSWORD=$(openssl rand -hex 16)
+          echo "::add-mask::$SECRET_KEY"; echo "::add-mask::$SEED_PASSWORD"
+          export SECRET_KEY SEED_PASSWORD
+          docker compose -f docker-compose.ci.yml up -d
+
+      - name: Attente de /healthz
+        run: |
+          for i in $(seq 1 30); do
+            if curl -fsS http://localhost:8000/healthz; then echo; exit 0; fi
+            sleep 2
+          done
+          docker compose -f docker-compose.ci.yml logs
+          exit 1
+
+      - name: ZAP baseline (scan passif)
+        run: |
+          mkdir -p zap reports && chmod 777 zap   # ZAP tourne avec l'utilisateur zap (uid 1000)
+          # -I : pas d'échec sur les avertissements (le gate décide) ; codes 0/1/2 = scan terminé
+          # avec 0/des FAIL/des WARN, 3 = erreur de ZAP => job en échec.
+          rc=0
+          docker run --rm --network host -v "$PWD/zap:/zap/wrk:rw" "$ZAP_IMAGE" \
+            zap-baseline.py -t http://localhost:8000 -I \
+            -J zap-baseline.json -r zap-baseline.html -w zap-baseline.md || rc=$?
+          [ "$rc" -le 2 ] || { echo "ZAP en erreur (code $rc)"; exit "$rc"; }
+          cp zap/zap-baseline.* reports/
+          test -s reports/zap-baseline.json
+          echo "ZAP baseline : $(jq '[.site[].alerts[] | select(.riskcode==\"3\")] | length' reports/zap-baseline.json) High, $(jq '[.site[].alerts[] | select(.riskcode==\"2\")] | length' reports/zap-baseline.json) Medium" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Logs applicatifs pendant le scan
+        if: always()
+        run: docker compose -f docker-compose.ci.yml logs --no-color > reports/webmail-dast.log 2>&1 || true
+
+      - name: Arrêt de l'environnement de test
+        if: always()
+        run: docker compose -f docker-compose.ci.yml down -v
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: reports-dast
+          path: reports/
+          retention-days: ${{ env.REPORT_RETENTION_DAYS }}
+
+  # ---------------------------------------------------------------- 8. Security gate
+  # Nom de job stable "security-gate" : c'est le statut exigé par la protection de branche de main.
+  security-gate:
+    name: security-gate
+    needs: [secrets, sast, sca, test, build, dast]
+    if: always()                     # s'exécute même si un job amont a échoué, pour le signaler
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: reports-*
+          path: reports
+          merge-multiple: true
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+
+      - name: Gate (normalisation + récapitulatif)
+        env:
+          NEEDS: ${{ toJSON(needs) }}
+        run: |
+          python security/gate.py --reports reports --out security-summary.json \
+            --jobs "$NEEDS" --markdown "$GITHUB_STEP_SUMMARY"
+
+      # Lu par security-exporter (mode GitHub, phase 4) pour alimenter Prometheus.
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: security-summary
+          path: security-summary.json
+          retention-days: ${{ env.REPORT_RETENTION_DAYS }}

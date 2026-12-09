@@ -1,0 +1,79 @@
+# DAST complet (ZAP full scan = spider + scan ACTIF, qui envoie de vraies charges d'attaque).
+# Trop long et trop agressif pour chaque push : lancé à la demande et chaque semaine.
+name: dast-full
+
+on:
+  workflow_dispatch:
+    inputs:
+      minutes:
+        description: "Durée max du spider (minutes)"
+        default: "5"
+        required: false
+  schedule:
+    - cron: "0 3 * * 1"       # chaque lundi à 03:00 UTC
+
+concurrency:
+  group: dast-full
+  cancel-in-progress: false
+
+permissions: {}
+
+env:
+  PYTHON_VERSION: "3.14"
+  IMAGE: secure-webmail:ci
+  ZAP_IMAGE: zaproxy/zap-stable:2.17.1
+
+jobs:
+  zap-full:
+    name: zap full scan
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Build + déploiement de test
+        run: |
+          docker build --pull -t "$IMAGE" app
+          SECRET_KEY=$(openssl rand -hex 32); SEED_PASSWORD=$(openssl rand -hex 16)
+          echo "::add-mask::$SECRET_KEY"; echo "::add-mask::$SEED_PASSWORD"
+          export SECRET_KEY SEED_PASSWORD
+          docker compose -f docker-compose.ci.yml up -d
+          for i in $(seq 1 30); do curl -fsS http://localhost:8000/healthz && exit 0; sleep 2; done
+          docker compose -f docker-compose.ci.yml logs; exit 1
+
+      - name: ZAP full scan
+        env:
+          SPIDER_MINUTES: ${{ inputs.minutes || '5' }}
+        run: |
+          case "$SPIDER_MINUTES" in ''|*[!0-9]*) echo "minutes invalide"; exit 1;; esac
+          mkdir -p zap reports && chmod 777 zap
+          rc=0
+          docker run --rm --network host -v "$PWD/zap:/zap/wrk:rw" "$ZAP_IMAGE" \
+            zap-full-scan.py -t http://localhost:8000 -m "$SPIDER_MINUTES" -I \
+            -J zap-full.json -r zap-full.html -w zap-full.md || rc=$?
+          [ "$rc" -le 2 ] || { echo "ZAP en erreur (code $rc)"; exit "$rc"; }
+          cp zap/zap-full.* reports/
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+
+      - name: Récapitulatif
+        run: |
+          python security/gate.py --reports reports --expected zap-full.json \
+            --out reports/dast-full-summary.json --markdown "$GITHUB_STEP_SUMMARY"
+
+      - name: Arrêt
+        if: always()
+        run: docker compose -f docker-compose.ci.yml down -v
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: reports-dast-full
+          path: reports/
+          retention-days: 14
