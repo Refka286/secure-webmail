@@ -1,0 +1,18 @@
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q"
+
+[tool.coverage.run]
+source = ["webmail"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py314"
+
+[tool.ruff.lint]
+# E/F : erreurs de base, I : tri des imports, B : bugs probables, S : règles de sécurité (dérivées de Bandit)
+select = ["E", "F", "I", "B", "S", "UP"]
+
+[tool.ruff.lint.per-file-ignores]
+# assert et mots de passe factices sont normaux dans les tests
+"tests/*" = ["S101", "S105", "S106"]

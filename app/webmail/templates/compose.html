@@ -1,0 +1,20 @@
+{% extends "base.html" %}
+{% block title %}Nouveau message{% endblock %}
+{% block content %}
+<section class="card">
+  <h1>Nouveau message</h1>
+  <form method="post" action="{{ url_for('mail.compose') }}">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <label>Destinataire
+      <select name="recipient" required>
+        {% for u in recipients %}
+        <option value="{{ u['id'] }}" {{ 'selected' if form.get('recipient') == u['id']|string else '' }}>{{ u['username'] }}</option>
+        {% endfor %}
+      </select>
+    </label>
+    <label>Sujet <input name="subject" required maxlength="200" value="{{ form.get('subject', '') }}"></label>
+    <label>Message <textarea name="body" required maxlength="10000" rows="10">{{ form.get('body', '') }}</textarea></label>
+    <button type="submit">Envoyer</button>
+  </form>
+</section>
+{% endblock %}

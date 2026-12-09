@@ -1,0 +1,23 @@
+{% extends "base.html" %}
+{% block title %}{{ title }}{% endblock %}
+{% block content %}
+<h1>{{ title }}{% if mode == 'search' and query %} : « {{ query }} »{% endif %}</h1>
+{% if emails %}
+<table class="mails">
+  <thead><tr><th>{{ 'À' if mode == 'sent' else 'De' }}</th><th>Sujet</th><th>Date</th></tr></thead>
+  <tbody>
+  {% for e in emails %}
+    <tr class="{{ 'unread' if mode != 'sent' and not e['is_read'] else '' }}">
+      <td>{{ e['recipient'] if mode == 'sent' else e['sender'] }}</td>
+      <td><a href="{{ url_for('mail.view', email_id=e['id']) }}">{{ e['subject'] }}</a></td>
+      <td>{{ e['created_at'] }}</td>
+    </tr>
+  {% endfor %}
+  </tbody>
+</table>
+{% elif mode == 'search' and not query %}
+<p class="empty">Saisissez un terme dans la barre de recherche.</p>
+{% else %}
+<p class="empty">Aucun message.</p>
+{% endif %}
+{% endblock %}

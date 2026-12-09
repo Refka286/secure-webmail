@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{% block title %}Webmail{% endblock %} · Secure Webmail</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+</head>
+<body>
+  <header class="topbar">
+    <a class="brand" href="{{ url_for('mail.index') if g.user else url_for('auth.login') }}">✉ Secure Webmail</a>
+    {% if g.user %}
+    <nav>
+      <a href="{{ url_for('mail.inbox') }}">Réception</a>
+      <a href="{{ url_for('mail.sent') }}">Envoyés</a>
+      <a href="{{ url_for('mail.compose') }}">Nouveau message</a>
+    </nav>
+    <form class="search" action="{{ url_for('mail.search') }}" method="get" role="search">
+      <input type="search" name="q" placeholder="Rechercher…" maxlength="100" value="{{ query or '' }}">
+      <button type="submit">Rechercher</button>
+    </form>
+    <form action="{{ url_for('auth.logout') }}" method="post">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <span class="who">{{ g.user['username'] }}</span>
+      <button type="submit" class="link">Déconnexion</button>
+    </form>
+    {% endif %}
+  </header>
+  <main>
+    {% for category, message in get_flashed_messages(with_categories=true) %}
+      <p class="flash {{ category }}">{{ message }}</p>
+    {% endfor %}
+    {% block content %}{% endblock %}
+  </main>
+</body>
+</html>
