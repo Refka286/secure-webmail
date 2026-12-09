@@ -236,6 +236,9 @@ def _matches(exc: dict, f: dict) -> bool:
 
 def action_for(f: dict, policy: dict, branch: str) -> str:
     """Action de la politique pour une vulnérabilité : FAIL, WARN ou INFO."""
+    escalate = policy.get("escalate_cwe") or {}
+    if f["category"] in escalate.get("categories", []) and f["cwe"] in escalate.get("cwes", []):
+        return str(escalate.get("action", "FAIL")).upper()
     rules = (policy.get("rules") or {}).get(f["category"])
     if rules is None:
         return str(policy.get("default_action", "WARN")).upper()

@@ -91,6 +91,19 @@ rules:
     INFO: INFO
     UNKNOWN: INFO
 
+# ---------------------------------------------------------------- Escalade par type de faille
+# La sévérité vient de l'outil et reste générique : Bandit classe une injection SQL (B608)
+# en MEDIUM. Or une injection (OWASP A03) dans NOTRE code est directement exploitable :
+# on la bloque quelle que soit la sévérité annoncée par l'outil.
+escalate_cwe:
+  action: FAIL
+  categories: [sast]
+  cwes:
+    - CWE-89     # injection SQL
+    - CWE-78     # injection de commande OS
+    - CWE-77     # injection de commande
+    - CWE-94     # injection de code (eval, exec)
+
 # Catégorie inconnue (nouvel outil non encore décrit ci-dessus).
 default_action: WARN
 

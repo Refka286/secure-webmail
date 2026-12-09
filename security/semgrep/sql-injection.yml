@@ -1,0 +1,26 @@
+# Règle Semgrep maison : les règles publiques (p/python, p/flask...) ne voient pas une requête
+# SQL construite par f-string et exécutée via sqlite3 quand l'entrée utilisateur arrive d'un
+# autre module (Semgrep OSS n'analyse pas le flux entre fichiers). On cible donc le motif
+# dangereux lui-même : tout execute() dont le SQL est formaté au lieu d'être paramétré.
+rules:
+  - id: sql-execute-formatted-query
+    languages: [python]
+    severity: ERROR
+    message: >-
+      Requête SQL construite par formatage de chaîne (f-string, +, %, .format) puis exécutée :
+      injection SQL possible. Utiliser une requête paramétrée : execute("... WHERE x = ?", (x,)).
+    metadata:
+      cwe: ["CWE-89: Improper Neutralization of Special Elements used in an SQL Command ('SQL Injection')"]
+      owasp: ["A03:2021 - Injection"]
+      category: security
+      confidence: HIGH
+      impact: HIGH
+    pattern-either:
+      - pattern: $DB.execute(f"...", ...)
+      - pattern: $DB.execute("..." + $X, ...)
+      - pattern: $DB.execute("..." % $X, ...)
+      - pattern: $DB.execute("...".format(...), ...)
+      - pattern: |
+          $Q = f"..."
+          ...
+          $DB.execute($Q, ...)

@@ -43,7 +43,7 @@ Invoke-Step "Gitleaks (historique complet) — $GITLEAKS" {
 
 Invoke-Step "Semgrep (python, flask, owasp-top-ten, secrets) — $SEMGREP" {
     docker run --rm -e HOME=/tmp -v "${root}:/src" -w /src $SEMGREP semgrep scan --metrics=off --quiet `
-        --config p/python --config p/flask --config p/owasp-top-ten --config p/secrets `
+        --config p/python --config p/flask --config p/owasp-top-ten --config p/secrets --config security/semgrep `
         --exclude security-reports --json-output=security-reports/semgrep.json .
 }
 

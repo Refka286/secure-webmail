@@ -110,6 +110,24 @@ def test_fail_on_sast_high(tmp_path):
     assert summary["findings"][0]["cwe"] == "CWE-89"
 
 
+def test_sql_injection_fails_even_if_tool_says_medium(tmp_path):
+    # Bandit classe B608 (SQL formaté) en MEDIUM ; la politique escalade CWE-89 en FAIL.
+    bandit = {"results": [{"test_id": "B608", "test_name": "hardcoded_sql_expressions",
+                           "issue_severity": "MEDIUM", "issue_text": "SQL injection",
+                           "filename": "app/webmail/models.py", "line_number": 128,
+                           "issue_cwe": {"id": 89}}]}
+    code, summary = run_gate(tmp_path, reports={"bandit.json": bandit})
+    assert (code, summary["decision"]) == (1, "FAIL")
+
+
+def test_other_medium_sast_finding_only_warns(tmp_path):
+    bandit = {"results": [{"test_id": "B311", "test_name": "blacklist", "issue_severity": "MEDIUM",
+                           "issue_text": "random", "filename": "x.py", "line_number": 1,
+                           "issue_cwe": {"id": 330}}]}
+    code, summary = run_gate(tmp_path, reports={"bandit.json": bandit})
+    assert (code, summary["decision"]) == (0, "WARN")
+
+
 def test_fail_when_a_report_is_missing(tmp_path):
     code, summary = run_gate(tmp_path, drop=("zap-baseline.json",))
     assert (code, summary["decision"]) == (1, "FAIL")
