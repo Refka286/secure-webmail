@@ -8,7 +8,7 @@
 #
 # Principes :
 # - les scanners PRODUISENT des rapports, ils n'échouent pas sur une vulnérabilité :
-#   la décision est centralisée dans security-gate (security/gate.py + policy.yaml en phase 4) ;
+#   la décision est centralisée dans security-gate (security/gate.py + policy.yaml) ;
 #   un scanner qui plante (rapport absent/invalide) fait en revanche échouer son job ;
 # - actions épinglées par SHA de commit (immuable, contrairement à un tag) ; images par version ;
 # - permissions minimales, accordées job par job ;
@@ -217,10 +217,12 @@ jobs:
         with:
           python-version: ${{ env.PYTHON_VERSION }}
           cache: pip
-          cache-dependency-path: app/requirements*.txt
+          cache-dependency-path: |
+            app/requirements*.txt
+            security/requirements.txt
 
       - name: Installation
-        run: python -m pip install --disable-pip-version-check -q -r app/requirements-dev.txt
+        run: python -m pip install --disable-pip-version-check -q -r app/requirements-dev.txt -r security/requirements.txt
 
       - name: Lint (ruff, règles de sécurité S incluses)
         working-directory: app
@@ -237,6 +239,13 @@ jobs:
           rate = float(ET.parse("../reports/coverage.xml").getroot().get("line-rate")) * 100
           print(f"Tests : OK — couverture des lignes : {rate:.1f} %")
           EOF
+
+      # Le gate décide du blocage : sa logique est testée comme du code applicatif.
+      - name: Lint + tests du security gate
+        working-directory: security
+        run: |
+          python -m ruff check --output-format=github .
+          python -m pytest --junitxml=../reports/junit-gate.xml
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
@@ -404,17 +413,24 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: ${{ env.PYTHON_VERSION }}
+          cache: pip
+          cache-dependency-path: security/requirements.txt
 
-      - name: Gate (normalisation + récapitulatif)
+      # Décision PASS / WARN / FAIL selon security/policy.yaml et security/exceptions.yaml.
+      # Code de sortie 1 si FAIL => job rouge => merge bloqué par la protection de branche.
+      # Branche évaluée : celle de la PR (GITHUB_HEAD_REF) ou du push (GITHUB_REF_NAME) ;
+      # une alerte DAST High ne bloque que sur main.
+      - name: Security gate (politique de blocage)
         env:
           NEEDS: ${{ toJSON(needs) }}
         run: |
+          python -m pip install --disable-pip-version-check -q -r security/requirements.txt
           python security/gate.py --reports reports --out security-summary.json \
             --jobs "$NEEDS" --markdown "$GITHUB_STEP_SUMMARY"
 
-      # Lu par security-exporter (mode GitHub, phase 4) pour alimenter Prometheus.
+      # Lu par security-exporter (mode GitHub) pour alimenter Prometheus.
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: always()
+        if: always() && hashFiles('security-summary.json') != ''
         with:
           name: security-summary
           path: security-summary.json
