@@ -1,0 +1,2 @@
+# Dépendances de security/gate.py (versions épinglées, vérifiées sur PyPI le 2026-12-09).
+pyyaml==6.0.4
