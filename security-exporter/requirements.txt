@@ -1,0 +1,2 @@
+# Dépendance unique du security-exporter (version épinglée, identique à l'application).
+prometheus-client==0.26.0

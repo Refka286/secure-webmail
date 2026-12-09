@@ -50,6 +50,14 @@ scrape_configs:
       - target_label: __address__
         replacement: blackbox-exporter:9115
 
+  # Résultats de sécurité du pipeline (pont AppSec -> observabilité).
+  # Les valeurs ne changent qu'à chaque scan : un scrape toutes les 30 s suffit.
+  - job_name: security-exporter
+    scrape_interval: 30s
+    static_configs:
+      - targets: ["security-exporter:9300"]
+        labels: { service: security-exporter }
+
   # Santé des composants de la stack d'observabilité elle-même.
   - job_name: blackbox-exporter
     static_configs:

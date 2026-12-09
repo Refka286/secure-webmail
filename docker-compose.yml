@@ -110,6 +110,29 @@ services:
       - ./observability/blackbox:/etc/blackbox:ro
     mem_limit: 64m
 
+  # ------------------------------------------------------------------ Pont AppSec -> Prometheus
+  # Expose le résultat du security gate en métriques appsec_* (voir security-exporter/).
+  # Mode choisi dans .env : local (fichier de local-scan.ps1) ou github (API, token lecture seule).
+  security-exporter:
+    <<: *common
+    profiles: [obs]
+    build:
+      context: ./security-exporter
+    image: secure-webmail-security-exporter:dev
+    environment:
+      SECURITY_EXPORTER_MODE: ${SECURITY_EXPORTER_MODE:-local}
+      SECURITY_SUMMARY_PATH: /reports/security-summary.json
+      GITHUB_REPOSITORY: ${GITHUB_REPOSITORY:-}
+      GITHUB_TOKEN: ${GITHUB_TOKEN:-}            # jamais loggé ; vide en mode local
+      REFRESH_SECONDS: ${SECURITY_EXPORTER_REFRESH_SECONDS:-}
+    volumes:
+      # Lecture seule : l'exporter ne fait que lire le résumé produit par local-scan.ps1.
+      - ./security-reports:/reports:ro
+    read_only: true
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: [ALL]
+    mem_limit: 64m
+
   # ------------------------------------------------------------------ Logs + traces
   loki:
     <<: *common
