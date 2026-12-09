@@ -6,3 +6,14 @@ flask-wtf==1.3.0
 flask-limiter==4.1.1
 argon2-cffi==25.1.0
 gunicorn==27.0.1
+
+# --- Observabilité (phase 2) ---
+# Métriques Prometheus (exposées sur un port interne dédié, voir gunicorn.conf.py)
+prometheus-client==0.26.0
+# Traces OpenTelemetry : SDK + export OTLP/HTTP vers Alloy + auto-instrumentation Flask et SQLite.
+# OTLP/HTTP plutôt que gRPC : pas de dépendance grpcio (lourde à compiler, plus de surface SCA).
+opentelemetry-api==1.46.1
+opentelemetry-sdk==1.46.1
+opentelemetry-exporter-otlp-proto-http==1.46.1
+opentelemetry-instrumentation-flask==0.67b1
+opentelemetry-instrumentation-sqlite3==0.67b1

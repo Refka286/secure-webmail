@@ -16,7 +16,7 @@ from flask import (
     url_for,
 )
 
-from . import models
+from . import models, observability
 from .extensions import limiter
 
 bp = Blueprint("auth", __name__)
@@ -75,8 +75,15 @@ def login():
             session.permanent = True
             if _hasher.check_needs_rehash(user["password_hash"]):
                 models.update_password_hash(user["id"], hash_password(password))
+            observability.record_login("success")
+            observability.log.info("login success", extra={
+                "event": "login_success", "user": username, "client_ip": request.remote_addr})
             return redirect(url_for("mail.inbox"))
 
+        # Pour la détection de brute force (Loki) : identifiant visé + IP, jamais le mot de passe.
+        observability.record_login("failure")
+        observability.log.warning("login failure", extra={
+            "event": "login_failure", "target_user": username, "client_ip": request.remote_addr})
         # Message générique : ne révèle pas si c'est l'identifiant ou le mot de passe.
         flash("Identifiant ou mot de passe incorrect.", "error")
         return render_template("login.html"), 401
@@ -86,6 +93,7 @@ def login():
 
 @bp.route("/logout", methods=["POST"])
 def logout():
+    observability.end_session(session.get("user_id"))
     session.clear()
     flash("Vous êtes déconnecté.", "info")
     return redirect(url_for("auth.login"))

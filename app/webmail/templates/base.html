@@ -4,9 +4,11 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>{% block title %}Webmail{% endblock %} · Secure Webmail</title>
+  <meta name="csrf-token" content="{{ csrf_token() }}">
   <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+  <script src="{{ url_for('static', filename='rum.js') }}" defer></script>
 </head>
-<body>
+<body data-page="{{ request.endpoint or '' }}">
   <header class="topbar">
     <a class="brand" href="{{ url_for('mail.index') if g.user else url_for('auth.login') }}">✉ Secure Webmail</a>
     {% if g.user %}

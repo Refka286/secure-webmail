@@ -32,7 +32,8 @@ COPY webmail ./webmail
 COPY wsgi.py gunicorn.conf.py ./
 
 USER 10001:10001
-EXPOSE 8000
+# 8000 : application ; 9200 : métriques Prometheus (réseau interne uniquement)
+EXPOSE 8000 9200
 VOLUME ["/data"]
 
 # Pas de curl dans l'image slim : on utilise Python pour la sonde.

@@ -2,10 +2,10 @@
 
 import os
 
-from flask import Flask, render_template
+from flask import Flask, render_template, request
 from flask_wtf.csrf import CSRFError
 
-from . import auth, db, health, mail, security
+from . import auth, db, health, mail, observability, security
 from .config import Config
 from .extensions import csrf, limiter
 
@@ -25,6 +25,10 @@ def create_app(test_config: dict | None = None) -> Flask:
     if not app.config.get("DATABASE"):
         os.makedirs(app.instance_path, exist_ok=True)
         app.config["DATABASE"] = os.path.join(app.instance_path, "webmail.db")
+
+    # Logs JSON + traces d'abord : l'instrumentation SQLite doit précéder la 1re connexion.
+    observability.init_app(app)
+    observability.init_tracing(app)
 
     csrf.init_app(app)
     limiter.init_app(app)
@@ -52,9 +56,14 @@ def _register_error_handlers(app: Flask) -> None:
 
     @app.errorhandler(429)
     def too_many(_e):
+        if request.endpoint == "auth.login":
+            observability.record_login("rate_limited")
+            observability.log.warning("login rate limited", extra={
+                "event": "login_rate_limited", "client_ip": request.remote_addr})
         return render_template("error.html", code=429,
                                message="Trop de tentatives. Réessayez dans une minute."), 429
 
     @app.errorhandler(500)
     def server_error(_e):
+        observability.log.error("unhandled error", exc_info=_e, extra={"event": "server_error"})
         return render_template("error.html", code=500, message="Erreur interne."), 500

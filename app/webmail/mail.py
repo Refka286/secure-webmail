@@ -2,7 +2,7 @@
 
 from flask import Blueprint, abort, flash, g, redirect, render_template, request, url_for
 
-from . import models
+from . import models, observability
 from .auth import login_required
 
 bp = Blueprint("mail", __name__)
@@ -78,6 +78,7 @@ def compose():
                                    form=request.form), 400
 
         models.send_email(g.user["id"], valid_ids[recipient], subject, body)
+        observability.record_email_sent()
         flash("Message envoyé.", "info")
         return redirect(url_for("mail.sent"))
 
