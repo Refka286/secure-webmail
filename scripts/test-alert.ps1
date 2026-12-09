@@ -5,6 +5,13 @@
 $ErrorActionPreference = 'Stop'
 $app = 'http://localhost:8000'; $mailpit = 'http://localhost:8025'
 function Get-Csrf($html) { ([regex]'name="csrf_token" value="([^"]+)"').Match($html).Groups[1].Value }
+function Get-FiringMails {
+    @((Invoke-RestMethod "$mailpit/api/v1/search?query=subject:LoginBruteForce&limit=200").messages |
+        Where-Object { $_.Subject -like '*FIRING*' })
+}
+
+# E-mails déjà présents (runs précédents) : seul un NOUVEL e-mail prouve que l'alerte fonctionne.
+$known = @(Get-FiringMails | ForEach-Object ID)
 
 Write-Host "1. Rafale de 20 connexions échouées sur /login" -ForegroundColor Cyan
 foreach ($i in 1..20) {
@@ -15,9 +22,11 @@ foreach ($i in 1..20) {
 }
 Write-Host ""
 
-Write-Host "2. Attente de l'e-mail LoginBruteForce dans Mailpit (max 3 min)" -ForegroundColor Cyan
-foreach ($i in 1..36) {
-    $msgs = (Invoke-RestMethod "$mailpit/api/v1/search?query=subject:LoginBruteForce").messages
+Write-Host "2. Attente d'un nouvel e-mail LoginBruteForce dans Mailpit (max 5 min)" -ForegroundColor Cyan
+# 5 min : si l'alerte précédente vient de se résoudre, Prometheus doit d'abord oublier
+# les anciens échecs (fenêtre de 2 min) avant de la redéclencher.
+foreach ($i in 1..60) {
+    $msgs = @(Get-FiringMails | Where-Object { $_.ID -notin $known })
     if ($msgs) {
         Write-Host "[OK] E-mail reçu : $($msgs[0].Subject)" -ForegroundColor Green
         Write-Host "     Destinataire : $($msgs[0].To[0].Address)  —  $mailpit"
