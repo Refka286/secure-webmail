@@ -9,6 +9,7 @@ Choix : 1 worker + 4 threads (gthread).
 import os
 
 bind = "0.0.0.0:8000"
+# NE PAS augmenter : /metrics (port 9200) et Flask-Limiter supposent un processus unique.
 workers = 1
 worker_class = "gthread"
 threads = int(os.environ.get("GUNICORN_THREADS", "4"))
@@ -19,14 +20,22 @@ accesslog = None
 errorlog = "-"
 # Les logs de Gunicorn lui-même (démarrage, workers) passent aussi par le formateur JSON :
 # toutes les lignes du conteneur sont parsables par Alloy/Loki.
+# Gunicorn fusionne ce dict avec ses valeurs par défaut clé par clé (root, loggers, handlers,
+# formatters) : chaque clé redéfinie doit donc être complète et cohérente.
 logconfig_dict = {
     "version": 1,
     "disable_existing_loggers": False,
     "formatters": {"json": {"()": "webmail.observability.JsonFormatter"}},
     "handlers": {"stdout": {"class": "logging.StreamHandler", "formatter": "json",
                             "stream": "ext://sys.stdout"}},
+    "root": {"handlers": ["stdout"], "level": "INFO"},
     "loggers": {
-        "gunicorn.error": {"handlers": ["stdout"], "level": "INFO", "propagate": False},
+        "gunicorn.error": {"handlers": ["stdout"], "level": "INFO", "propagate": False,
+                           "qualname": "gunicorn.error"},
+        # Avec logconfig_dict, Gunicorn réactive son log d'accès : on le coupe car
+        # l'application émet déjà un log d'accès JSON enrichi (user, trace_id, durée).
+        "gunicorn.access": {"handlers": [], "level": "CRITICAL", "propagate": False,
+                            "qualname": "gunicorn.access"},
     },
 }
 loglevel = os.environ.get("LOG_LEVEL", "info").lower()
