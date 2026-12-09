@@ -1,0 +1,61 @@
+# Règles d'alerte : évaluées par Prometheus, envoyées à Alertmanager (routage, regroupement,
+# notification e-mail vers Mailpit).
+#
+# Chaque alerte porte :
+#   severity : critical (action immédiate) | warning (à traiter dans la journée)
+#   category : availability | performance | ux | infra | security  (regroupement, dashboards)
+#   summary / description en français ; dashboard : lien Grafana à ouvrir.
+# `for` : durée pendant laquelle la condition doit rester vraie avant d'alerter (anti-bruit).
+groups:
+  # ================================================================ disponibilité / erreurs
+  - name: webmail-availability
+    rules:
+      - alert: WebmailDown
+        # Sonde synthétique (vue utilisateur) OU métriques internes injoignables.
+        expr: |
+          probe_success{job="blackbox-http", instance="http://webmail:8000/healthz"} == 0
+            or
+          up{job="webmail"} == 0
+        for: 1m
+        labels: { severity: critical, category: availability }
+        annotations:
+          summary: "Webmail indisponible"
+          description: "La sonde /healthz échoue ou les métriques du Webmail ne répondent plus depuis plus d'1 minute ({{ $labels.instance }})."
+          dashboard: "http://localhost:3000/d/webmail-performance"
+
+  # ================================================================ performances / UX
+  - name: webmail-performance
+    rules:
+      - alert: HighLatencyP95
+        expr: webmail:http_request_duration_seconds:p95_5m > 0.5
+        for: 2m
+        labels: { severity: warning, category: performance }
+        annotations:
+          summary: "Latence p95 élevée : {{ $value | humanizeDuration }}"
+          description: "95 % des requêtes devraient répondre en moins de 500 ms ; la p95 dépasse ce seuil depuis 2 minutes."
+          dashboard: "http://localhost:3000/d/webmail-performance"
+
+  # ================================================================ sécurité applicative
+  - name: webmail-security
+    rules:
+      - alert: LoginBruteForce
+        # Pic d'échecs de connexion (mauvais mot de passe ou bloqués par le rate limiting).
+        expr: sum(increase(webmail_login_attempts_total{result=~"failure|rate_limited"}[2m])) > 10
+        for: 30s
+        labels: { severity: warning, category: security }
+        annotations:
+          summary: "Possible force brute sur /login ({{ $value | printf \"%.0f\" }} échecs en 2 min)"
+          description: "Plus de 10 tentatives de connexion échouées ou bloquées en 2 minutes. Vérifier les logs (Loki) : utilisateur ciblé, origine."
+          dashboard: "http://localhost:3000/d/webmail-security"
+
+  # ================================================================ DevSecOps (security-exporter)
+  - name: devsecops
+    rules:
+      - alert: SecurityGateFailed
+        expr: appsec_gate_status == 2
+        labels: { severity: critical, category: security }
+        annotations:
+          summary: "Security gate en échec (branche {{ $labels.branch }})"
+          description: "Le dernier scan de sécurité a conclu FAIL : une vulnérabilité bloquante (secret, SAST HIGH, CVE corrigeable...) est présente. Voir le Step Summary du run."
+          dashboard: "http://localhost:3000/d/webmail-security"
+

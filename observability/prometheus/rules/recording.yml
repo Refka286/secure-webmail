@@ -1,0 +1,70 @@
+# Règles d'enregistrement : indicateurs (SLI) pré-calculés toutes les 15 s.
+# Pourquoi : les dashboards et les alertes réutilisent la même définition (une seule vérité),
+# et les requêtes coûteuses (histogrammes, fenêtres d'1 h) ne sont calculées qu'une fois.
+#
+# Convention de nommage Prometheus : niveau:métrique:opération.
+# Les sondes /healthz et /readyz (blackbox, healthcheck Docker) sont exclues : ce ne sont
+# pas des requêtes d'utilisateurs, elles fausseraient l'Apdex et les latences.
+groups:
+  - name: webmail-sli
+    interval: 15s
+    rules:
+      # ------------------------------------------------------------ trafic et erreurs
+      - record: webmail:http_requests:rate1m
+        expr: sum(rate(http_requests_total{job="webmail", endpoint!~"/healthz|/readyz"}[1m]))
+
+      - record: webmail:http_requests:rate5m
+        expr: sum(rate(http_requests_total{job="webmail", endpoint!~"/healthz|/readyz"}[5m]))
+
+      # Part de réponses 5xx (erreurs serveur). Les 4xx (mauvais mot de passe, CSRF...) sont
+      # des refus normaux, pas des pannes. Fenêtre de 2 min : réactif pour l'alerte HighErrorRate.
+      - record: webmail:http_errors:ratio_rate2m
+        expr: |
+          sum(rate(http_requests_total{job="webmail", endpoint!~"/healthz|/readyz", status=~"5.."}[2m]))
+            /
+          sum(rate(http_requests_total{job="webmail", endpoint!~"/healthz|/readyz"}[2m]))
+
+      # ------------------------------------------------------------ latences (percentiles)
+      - record: webmail:http_request_duration_seconds:p50_5m
+        expr: histogram_quantile(0.50, sum by (le) (rate(http_request_duration_seconds_bucket{job="webmail", endpoint!~"/healthz|/readyz"}[5m])))
+      - record: webmail:http_request_duration_seconds:p95_5m
+        expr: histogram_quantile(0.95, sum by (le) (rate(http_request_duration_seconds_bucket{job="webmail", endpoint!~"/healthz|/readyz"}[5m])))
+      - record: webmail:http_request_duration_seconds:p99_5m
+        expr: histogram_quantile(0.99, sum by (le) (rate(http_request_duration_seconds_bucket{job="webmail", endpoint!~"/healthz|/readyz"}[5m])))
+      # p95 par route : quelle page ralentit ?
+      - record: webmail:http_request_duration_seconds:p95_5m_by_endpoint
+        expr: histogram_quantile(0.95, sum by (le, endpoint) (rate(http_request_duration_seconds_bucket{job="webmail", endpoint!~"/healthz|/readyz"}[5m])))
+
+      # ------------------------------------------------------------ Apdex (T = 0,3 s)
+      # Apdex = (satisfaits + tolérés / 2) / total
+      #   satisfaits : durée <= T = 0,3 s      -> bucket le="0.3"
+      #   tolérés    : T < durée <= 4T = 1,2 s -> bucket le="1.2" moins le="0.3"
+      # Le bucket « le=1.2 » contient déjà les satisfaits, d'où (le0.3 + le1.2) / 2.
+      # Les bornes 0.3 et 1.2 existent exactement dans l'histogramme (app/webmail/observability.py).
+      - record: webmail:apdex:ratio_5m
+        expr: |
+          (
+            sum(rate(http_request_duration_seconds_bucket{job="webmail", endpoint!~"/healthz|/readyz", le="0.3"}[5m]))
+            +
+            sum(rate(http_request_duration_seconds_bucket{job="webmail", endpoint!~"/healthz|/readyz", le="1.2"}[5m]))
+          ) / 2
+            /
+          sum(rate(http_request_duration_seconds_count{job="webmail", endpoint!~"/healthz|/readyz"}[5m]))
+
+      # ------------------------------------------------------------ RUM (navigateur)
+      - record: webmail:rum_page_load_seconds:p75_5m_by_page
+        expr: histogram_quantile(0.75, sum by (le, page) (rate(webmail_rum_page_load_seconds_bucket[5m])))
+
+  # ------------------------------------------------------------ conteneurs (cAdvisor)
+  - name: containers
+    interval: 15s
+    rules:
+      # CPU en cœurs utilisés (1 = un cœur entier), par service compose.
+      - record: service:container_cpu_usage:rate2m
+        expr: sum by (service) (label_replace(rate(container_cpu_usage_seconds_total{container_label_com_docker_compose_project="secure-webmail"}[2m]), "service", "$1", "container_label_com_docker_compose_service", "(.+)"))
+      # Mémoire utilisée / mem_limit du service (0 à 1).
+      - record: service:container_memory_usage:ratio
+        expr: |
+          sum by (service) (label_replace(container_memory_working_set_bytes{container_label_com_docker_compose_project="secure-webmail"}, "service", "$1", "container_label_com_docker_compose_service", "(.+)"))
+            /
+          sum by (service) (label_replace(container_spec_memory_limit_bytes{container_label_com_docker_compose_project="secure-webmail"} > 0, "service", "$1", "container_label_com_docker_compose_service", "(.+)"))

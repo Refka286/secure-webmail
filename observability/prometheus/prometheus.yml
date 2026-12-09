@@ -5,9 +5,15 @@ global:
   external_labels:
     project: secure-webmail
 
-# Règles d'enregistrement (Apdex, ratios d'erreur) et d'alerte : ajoutées en phase 5.
+# Règles d'enregistrement (Apdex, ratios d'erreur, latences) et d'alerte.
 rule_files:
   - /etc/prometheus/rules/*.yml
+
+# Les alertes actives sont transmises à Alertmanager (routage + e-mail vers Mailpit).
+alerting:
+  alertmanagers:
+    - static_configs:
+        - targets: ["alertmanager:9093"]
 
 scrape_configs:
   # Prometheus se surveille lui-même.
@@ -71,6 +77,9 @@ scrape_configs:
   - job_name: tempo
     static_configs:
       - targets: ["tempo:3200"]
+  - job_name: alertmanager
+    static_configs:
+      - targets: ["alertmanager:9093"]
   - job_name: grafana
     static_configs:
       - targets: ["grafana:3000"]
