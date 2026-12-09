@@ -1,0 +1,41 @@
+# Alertmanager : reçoit les alertes de Prometheus, les regroupe, applique les inhibitions
+# et les notifie par e-mail. En local, le serveur SMTP est Mailpit (capture tous les mails,
+# rien ne sort réellement : UI sur http://localhost:8025).
+global:
+  smtp_smarthost: mailpit:1025
+  smtp_from: alertmanager@webmail.local
+  smtp_require_tls: false          # SMTP interne au réseau Docker, sans TLS (Mailpit de dev)
+  resolve_timeout: 5m
+
+route:
+  receiver: ops-email
+  # Regroupement : une rafale d'alertes du même nom = un seul mail.
+  group_by: [alertname, severity]
+  group_wait: 10s                  # attente avant le 1er envoi d'un groupe (agrège les doublons)
+  group_interval: 2m               # délai avant de renvoyer un groupe qui a changé
+  repeat_interval: 4h              # rappel si l'alerte est toujours active
+  routes:
+    # Routage par sévérité : les critiques partent immédiatement et sont rappelées plus souvent.
+    - matchers: [severity="critical"]
+      receiver: oncall-email
+      group_wait: 0s
+      repeat_interval: 1h
+
+# Inhibition : si le Webmail est en panne, inutile d'alerter aussi sur sa latence.
+inhibit_rules:
+  - source_matchers: [alertname="WebmailDown"]
+    target_matchers: [alertname=~"HighLatencyP95|LoginBruteForce"]
+
+receivers:
+  - name: ops-email
+    email_configs:
+      - to: ops@webmail.local
+        send_resolved: true
+        headers:
+          Subject: '[{{ .Status | toUpper }}] {{ .CommonLabels.alertname }} ({{ .CommonLabels.severity }}) — {{ .CommonAnnotations.summary }}'
+  - name: oncall-email
+    email_configs:
+      - to: oncall@webmail.local
+        send_resolved: true
+        headers:
+          Subject: '[CRITIQUE][{{ .Status | toUpper }}] {{ .CommonLabels.alertname }} — {{ .CommonAnnotations.summary }}'
