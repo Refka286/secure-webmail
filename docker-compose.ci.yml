@@ -14,7 +14,8 @@ services:
       SESSION_COOKIE_SECURE: "false"
       LOG_LEVEL: INFO
     ports:
-      - "127.0.0.1:8000:8000"
+      # Port hôte paramétrable : local-scan.ps1 utilise 18000 pour ne pas gêner la stack de dev.
+      - "127.0.0.1:${APP_PORT:-8000}:8000"
     read_only: true
     tmpfs: [/tmp]
     volumes:
