@@ -1,0 +1,14 @@
+# Fournisseur de dashboards : Grafana charge tous les JSON de ce dossier au démarrage
+# (dashboards versionnés dans git ; les 6 dashboards du projet arrivent en phase 5).
+apiVersion: 1
+
+providers:
+  - name: secure-webmail
+    folder: Secure Webmail
+    type: file
+    disableDeletion: true
+    allowUiUpdates: false        # la source de vérité est le dépôt, pas l'UI
+    updateIntervalSeconds: 30
+    options:
+      path: /etc/grafana/provisioning/dashboards
+      foldersFromFilesStructure: false

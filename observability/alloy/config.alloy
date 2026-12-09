@@ -1,0 +1,90 @@
+// Grafana Alloy : collecteur unique (remplace Promtail, déprécié, et un OTel Collector séparé).
+//   1. Logs   : conteneurs Docker du projet -> parsing JSON -> Loki
+//   2. Traces : OTLP (gRPC 4317 / HTTP 4318) reçu du Webmail -> lot -> Tempo
+
+// ---------------------------------------------------------------- 1. LOGS
+// Découverte des conteneurs via l'API Docker, limitée au projet compose "secure-webmail".
+discovery.docker "project" {
+  host = "unix:///var/run/docker.sock"
+  filter {
+    name   = "label"
+    values = ["com.docker.compose.project=secure-webmail"]
+  }
+}
+
+// Labels Loki volontairement peu nombreux (service, container) : faible cardinalité.
+discovery.relabel "project" {
+  targets = []
+
+  rule {
+    source_labels = ["__meta_docker_container_label_com_docker_compose_service"]
+    target_label  = "service"
+  }
+  rule {
+    source_labels = ["__meta_docker_container_name"]
+    regex         = "/(.*)"
+    target_label  = "container"
+  }
+}
+
+loki.source.docker "project" {
+  host          = "unix:///var/run/docker.sock"
+  targets       = discovery.docker.project.targets
+  relabel_rules = discovery.relabel.project.rules
+  labels        = { job = "docker" }
+  forward_to    = [loki.process.webmail.receiver]
+}
+
+// Logs JSON du Webmail : `level` devient un label (filtrage rapide), `trace_id` une
+// métadonnée structurée (forte cardinalité => jamais en label). La ligne reste intacte.
+loki.process "webmail" {
+  stage.match {
+    selector = "{service=\"webmail\"}"
+
+    stage.json {
+      expressions = { level = "level", trace_id = "trace_id", event = "event" }
+    }
+    stage.labels {
+      values = { level = "", event = "" }
+    }
+    stage.structured_metadata {
+      values = { trace_id = "" }
+    }
+  }
+  forward_to = [loki.write.local.receiver]
+}
+
+loki.write "local" {
+  endpoint {
+    url = "http://loki:3100/loki/api/v1/push"
+  }
+}
+
+// ---------------------------------------------------------------- 2. TRACES
+otelcol.receiver.otlp "default" {
+  grpc {
+    endpoint = "0.0.0.0:4317"
+  }
+  http {
+    endpoint = "0.0.0.0:4318"
+  }
+  output {
+    traces = [otelcol.processor.batch.default.input]
+  }
+}
+
+// Regroupe les spans en lots : moins d'appels réseau vers Tempo.
+otelcol.processor.batch "default" {
+  output {
+    traces = [otelcol.exporter.otlp.tempo.input]
+  }
+}
+
+otelcol.exporter.otlp "tempo" {
+  client {
+    endpoint = "tempo:4317"
+    tls {
+      insecure = true   // trafic interne au réseau Docker ; TLS à prévoir en production
+    }
+  }
+}

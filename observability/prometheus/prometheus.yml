@@ -1,0 +1,68 @@
+# Configuration Prometheus : qui scraper, à quelle fréquence, quelles règles charger.
+global:
+  scrape_interval: 15s       # compromis précision / mémoire pour une stack de démo
+  evaluation_interval: 15s   # fréquence d'évaluation des règles (recording + alerting)
+  external_labels:
+    project: secure-webmail
+
+# Règles d'enregistrement (Apdex, ratios d'erreur) et d'alerte : ajoutées en phase 5.
+rule_files:
+  - /etc/prometheus/rules/*.yml
+
+scrape_configs:
+  # Prometheus se surveille lui-même.
+  - job_name: prometheus
+    static_configs:
+      - targets: ["localhost:9090"]
+
+  # Métriques applicatives du Webmail (port interne 9200, jamais publié sur l'hôte).
+  - job_name: webmail
+    static_configs:
+      - targets: ["webmail:9200"]
+        labels: { service: webmail }
+
+  # Hôte (ici : la VM Linux WSL2 de Docker Desktop).
+  - job_name: node
+    static_configs:
+      - targets: ["node-exporter:9100"]
+
+  # CPU / RAM / réseau par conteneur.
+  - job_name: cadvisor
+    static_configs:
+      - targets: ["cadvisor:8080"]
+
+  # Sondes synthétiques : l'app vue "de l'extérieur", comme un utilisateur.
+  # Le relabeling transforme chaque URL cible en paramètre ?target= envoyé à blackbox-exporter.
+  - job_name: blackbox-http
+    metrics_path: /probe
+    params:
+      module: [http_2xx]
+    static_configs:
+      - targets:
+          - http://webmail:8000/healthz   # liveness
+          - http://webmail:8000/readyz    # base de données accessible
+          - http://webmail:8000/login     # page réellement servie à l'utilisateur
+    relabel_configs:
+      - source_labels: [__address__]
+        target_label: __param_target
+      - source_labels: [__param_target]
+        target_label: instance
+      - target_label: __address__
+        replacement: blackbox-exporter:9115
+
+  # Santé des composants de la stack d'observabilité elle-même.
+  - job_name: blackbox-exporter
+    static_configs:
+      - targets: ["blackbox-exporter:9115"]
+  - job_name: alloy
+    static_configs:
+      - targets: ["alloy:12345"]
+  - job_name: loki
+    static_configs:
+      - targets: ["loki:3100"]
+  - job_name: tempo
+    static_configs:
+      - targets: ["tempo:3200"]
+  - job_name: grafana
+    static_configs:
+      - targets: ["grafana:3000"]

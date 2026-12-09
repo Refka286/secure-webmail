@@ -1,0 +1,16 @@
+# Modules de sondes synthétiques (blackbox-exporter).
+modules:
+  # Requête GET : succès si statut 2xx en moins de 5 s. Mesure DNS, connexion, TTFB, total.
+  http_2xx:
+    prober: http
+    timeout: 5s
+    http:
+      method: GET
+      valid_status_codes: []        # vide = n'importe quel 2xx
+      follow_redirects: false
+      preferred_ip_protocol: ip4
+      # Vérifie aussi que les en-têtes de sécurité sont présents : une régression de
+      # configuration devient une sonde en échec (lien AppSec <-> supervision).
+      fail_if_header_not_matches:
+        - header: X-Content-Type-Options
+          regexp: nosniff
