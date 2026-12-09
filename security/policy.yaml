@@ -1,0 +1,109 @@
+# =============================================================================
+#  Politique de blocage du pipeline DevSecOps (lue par security/gate.py)
+# =============================================================================
+#
+#  Chaque vulnérabilité normalisée (outil, catégorie, sévérité, correctif dispo)
+#  reçoit une ACTION :
+#
+#     FAIL  -> bloque le pipeline (job security-gate rouge, merge impossible)
+#     WARN  -> pipeline vert, mais signalé (Step Summary, Grafana, alerte)
+#     INFO  -> simplement comptabilisé
+#
+#  Décision finale du gate = l'action la plus grave rencontrée :
+#     au moins un FAIL -> FAIL (code de sortie 1)
+#     sinon au moins un WARN -> WARN (code de sortie 0)
+#     sinon -> PASS (code de sortie 0)
+#
+#  Sévérités normalisées : CRITICAL, HIGH, MEDIUM, LOW, INFO, UNKNOWN
+#  (UNKNOWN = l'outil ne fournit pas de score, ex. pip-audit).
+#
+#  Une action peut dépendre :
+#    - du correctif :  { with_fix: ..., without_fix: ... }   (SCA / image)
+#    - de la branche : { main: ..., other: ... }             (DAST)
+# =============================================================================
+
+version: 1
+
+# Branche protégée : c'est là que les règles « main » s'appliquent.
+protected_branch: main
+
+rules:
+  # ---------------------------------------------------------------- Secrets
+  # Un secret committé est compromis dès le push, même s'il est supprimé ensuite
+  # (il reste dans l'historique git) : tolérance zéro, quelle que soit la sévérité.
+  secrets:
+    default: FAIL
+
+  # ---------------------------------------------------------------- SAST
+  # Semgrep + Bandit : faille dans NOTRE code, corrigeable immédiatement.
+  sast:
+    CRITICAL: FAIL
+    HIGH: FAIL
+    MEDIUM: WARN
+    LOW: INFO
+    INFO: INFO
+    UNKNOWN: WARN          # par prudence : à qualifier manuellement
+
+  # ---------------------------------------------------------------- SCA
+  # pip-audit + Trivy fs : dépendances Python déclarées dans requirements.txt.
+  # Bloquer une HIGH sans correctif empêcherait tout déploiement sans rien
+  # améliorer : on avertit, et on suit (Grafana) jusqu'à la sortie du correctif.
+  sca:
+    CRITICAL: FAIL
+    HIGH: { with_fix: FAIL, without_fix: WARN }
+    MEDIUM: WARN
+    LOW: INFO
+    INFO: INFO
+    # pip-audit ne donne pas de score CVSS (Trivy fs qualifie les mêmes paquets) :
+    # une vulnérabilité connue avec correctif reste à traiter -> WARN.
+    UNKNOWN: { with_fix: WARN, without_fix: INFO }
+
+  # ---------------------------------------------------------------- Image
+  # Trivy image : paquets Debian de l'image de base + venv Python.
+  # Même logique que la SCA ; les correctifs disponibles sont appliqués au build
+  # (apt-get upgrade dans le Dockerfile), il reste surtout des CVE sans correctif.
+  image:
+    CRITICAL: FAIL
+    HIGH: { with_fix: FAIL, without_fix: WARN }
+    MEDIUM: INFO
+    LOW: INFO
+    INFO: INFO
+    UNKNOWN: INFO
+
+  # ---------------------------------------------------------------- IaC
+  # Trivy fs (misconfig) : Dockerfile. Bonnes pratiques de durcissement.
+  iac:
+    CRITICAL: WARN
+    HIGH: WARN
+    MEDIUM: INFO
+    LOW: INFO
+    INFO: INFO
+    UNKNOWN: INFO
+
+  # ---------------------------------------------------------------- DAST
+  # ZAP sur l'application déployée. Sur une branche de feature on laisse le
+  # développeur itérer (WARN) ; une High ne doit jamais atteindre main (FAIL).
+  dast:
+    CRITICAL: { main: FAIL, other: WARN }
+    HIGH: { main: FAIL, other: WARN }
+    MEDIUM: WARN
+    LOW: INFO
+    INFO: INFO
+    UNKNOWN: INFO
+
+# Catégorie inconnue (nouvel outil non encore décrit ci-dessus).
+default_action: WARN
+
+# ---------------------------------------------------------------- Contrôles du gate lui-même
+gate:
+  # Un job du pipeline en échec (tests rouges, scanner planté) : rien ne garantit
+  # que les rapports sont complets.
+  failed_job: FAIL
+  # Rapport attendu absent ou illisible : un contrôle non exécuté n'est pas un
+  # contrôle réussi.
+  missing_report: FAIL
+  # Exception expirée : elle est IGNORÉE (la vulnérabilité compte de nouveau) et
+  # signalée. Ce réglage ajoute en plus un avertissement explicite au gate.
+  expired_exception: WARN
+  # Exception mal formée (champ manquant, date invalide) : ignorée et signalée.
+  invalid_exception: WARN

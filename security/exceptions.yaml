@@ -1,0 +1,43 @@
+# =============================================================================
+#  Exceptions de sécurité (acceptation de risque), lues par security/gate.py
+# =============================================================================
+#
+#  Une exception neutralise une vulnérabilité précise : son action devient
+#  « EXCEPTED » (comptée à part, ne bloque pas, n'avertit pas).
+#
+#  Champs OBLIGATOIRES (sinon l'exception est invalide, ignorée et signalée) :
+#    id             identifiant de la vulnérabilité : CVE / GHSA, id de règle
+#                   Semgrep ou Bandit (ex. B608), id de plugin ZAP...
+#    justification  pourquoi le risque est acceptable (contexte, mesure compensatoire)
+#    owner          personne responsable du suivi
+#    expires        date AAAA-MM-JJ ; après cette date l'exception est IGNORÉE
+#                   (la vulnérabilité compte de nouveau) et SIGNALÉE (WARN dans le
+#                   gate, métrique appsec_exceptions_expired, alerte
+#                   ExpiredRiskException). Une acceptation de risque est toujours
+#                   limitée dans le temps : on la réexamine.
+#
+#  Champs OPTIONNELS pour restreindre la portée :
+#    tool           gitleaks, semgrep, bandit, pip-audit, trivy-fs, trivy-image, zap
+#    package        nom du paquet (sans version), ex. libsqlite3-0
+#    file           chemin du fichier concerné
+#
+#  Règles d'usage :
+#    - jamais d'exception sur un secret : on révoque le secret et on réécrit l'historique ;
+#    - durée maximale conseillée : 90 jours ;
+#    - toute exception passe en revue de code (PR), comme du code.
+#
+#  Les CVE HIGH de l'image SANS correctif ne sont pas ici : la politique les
+#  classe déjà en WARN et elles restent visibles. Voir security/image-vulnerabilities.md.
+#
+#  Exemple :
+#    - id: CVE-2026-9538
+#      tool: trivy-image
+#      package: perl-base
+#      justification: >-
+#        DoS via une archive tar forgée (Archive::Tar). L'application n'exécute
+#        jamais Perl et ne traite aucune archive. Correctif reporté par Debian.
+#      owner: refka.kalboussi
+#      expires: 2027-03-01
+# =============================================================================
+
+exceptions: []
