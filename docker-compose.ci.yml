@@ -1,0 +1,27 @@
+# Application seule, pour le déploiement de test et le DAST (ZAP) dans le runner GitHub Actions.
+# L'image `secure-webmail:ci` est celle construite ET scannée par le job `build`
+# (transmise via artefact, `docker load`) : on attaque exactement ce qui a été analysé.
+# SECRET_KEY / SEED_PASSWORD sont générés aléatoirement à chaque run (aucun secret stocké).
+name: secure-webmail-ci
+
+services:
+  webmail:
+    image: secure-webmail:ci
+    pull_policy: never
+    environment:
+      SECRET_KEY: ${SECRET_KEY:?SECRET_KEY requis}
+      SEED_PASSWORD: ${SEED_PASSWORD:?SEED_PASSWORD requis}
+      SESSION_COOKIE_SECURE: "false"
+      LOG_LEVEL: INFO
+    ports:
+      - "127.0.0.1:8000:8000"
+    read_only: true
+    tmpfs: [/tmp]
+    volumes:
+      - webmail-data:/data
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: [ALL]
+    mem_limit: 256m
+
+volumes:
+  webmail-data:
