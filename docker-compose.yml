@@ -4,7 +4,7 @@
 # Profils :
 #   app  : le Webmail seul
 #   obs  : Prometheus, exporters, Loki, Alloy, Tempo, Grafana
-#   load : k6 (ajouté en phase 6)
+#   load : k6 (test de charge, lancé à la demande)
 #
 # Budget mémoire (~4 Go au total en phase 7) : chaque service a un mem_limit.
 # Ports publiés sur 127.0.0.1 uniquement : rien n'est exposé au réseau local.
@@ -221,6 +221,23 @@ services:
     ports:
       - "127.0.0.1:3000:3000"
     mem_limit: 384m
+
+  # ------------------------------------------------------------------ Charge (profil load)
+  # Lancé à la demande : .\scripts\demo-load.ps1  (docker compose --profile load run --rm k6)
+  k6:
+    profiles: [load]
+    image: grafana/k6:1.8.3
+    networks: [webmail-net]
+    environment:
+      BASE_URL: http://webmail:8000
+      SEED_PASSWORD: ${SEED_PASSWORD:?définir SEED_PASSWORD dans .env}
+      # Métriques k6 -> Prometheus (récepteur remote write activé dans Prometheus).
+      K6_PROMETHEUS_RW_SERVER_URL: http://prometheus:9090/api/v1/write
+      K6_PROMETHEUS_RW_TREND_STATS: "p(95),p(99),avg"
+    volumes:
+      - ./load/k6:/scripts:ro
+    command: ["run", "-o", "experimental-prometheus-rw", "/scripts/load.js"]
+    mem_limit: 256m
 
 networks:
   webmail-net:
