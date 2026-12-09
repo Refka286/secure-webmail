@@ -1,5 +1,5 @@
 # Fournisseur de dashboards : Grafana charge tous les JSON de ce dossier au démarrage
-# (dashboards versionnés dans git ; les 6 dashboards du projet arrivent en phase 5).
+# (dashboards versionnés dans git : Sécurité DevSecOps, Performance & expérience).
 apiVersion: 1
 
 providers:
