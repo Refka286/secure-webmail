@@ -10,14 +10,27 @@ ENV PIP_NO_CACHE_DIR=1 \
 RUN python -m venv /opt/venv
 ENV PATH=/opt/venv/bin:$PATH
 COPY requirements.txt /tmp/requirements.txt
-RUN pip install -r /tmp/requirements.txt
+RUN pip install -r /tmp/requirements.txt \
+ # pip n'est utile qu'à l'installation : on le retire du venv copié dans l'image finale.
+ # (pip embarque une copie de setuptools 70.3.0 => CVE-2025-47273, HIGH, vue par Trivy.)
+ && pip uninstall -y pip
 
-# --- Étape 2 : image d'exécution minimale (pas de pip cache, pas d'outils de build) ---
+# --- Étape 2 : image d'exécution minimale (pas de pip, pas d'outils de build) ---
 FROM ${PYTHON_IMAGE} AS runtime
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
     PATH=/opt/venv/bin:$PATH \
     DATABASE_PATH=/data/webmail.db
+
+# Réduction des vulnérabilités à la source :
+# - apt-get upgrade : applique les correctifs Debian publiés depuis la construction de l'image
+#   de base (les CVE sans correctif restent : elles sont suivies en WARN par le security gate) ;
+# - suppression du pip système : aucun gestionnaire de paquets Python à l'exécution
+#   (surface d'attaque réduite + CVE de sa copie embarquée de setuptools).
+RUN apt-get update \
+ && apt-get upgrade -y --no-install-recommends \
+ && rm -rf /var/lib/apt/lists/* \
+ && python -m pip uninstall -y pip
 
 # Utilisateur système dédié, sans shell ; seul /data (la base) lui appartient.
 RUN groupadd --system --gid 10001 webmail \
