@@ -358,12 +358,19 @@ jobs:
           test -s reports/zap-baseline.json
           echo "ZAP baseline : $(jq '[.site[].alerts[] | select(.riskcode==\"3\")] | length' reports/zap-baseline.json) High, $(jq '[.site[].alerts[] | select(.riskcode==\"2\")] | length' reports/zap-baseline.json) Medium" >> "$GITHUB_STEP_SUMMARY"
 
+      # Chaque étape est un nouveau shell : SECRET_KEY/SEED_PASSWORD n'y existent plus.
+      # docker compose interpole quand même le fichier => valeurs factices (inutilisées : les
+      # conteneurs tournent déjà), le contrôle `:?` du fichier compose reste actif.
       - name: Logs applicatifs pendant le scan
         if: always()
-        run: docker compose -f docker-compose.ci.yml logs --no-color > reports/webmail-dast.log 2>&1 || true
+        env: { SECRET_KEY: unused, SEED_PASSWORD: unused }
+        run: |
+          mkdir -p reports
+          docker compose -f docker-compose.ci.yml logs --no-color > reports/webmail-dast.log 2>&1
 
       - name: Arrêt de l'environnement de test
         if: always()
+        env: { SECRET_KEY: unused, SEED_PASSWORD: unused }
         run: docker compose -f docker-compose.ci.yml down -v
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
