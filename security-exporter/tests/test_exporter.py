@@ -121,3 +121,10 @@ def test_github_mode_does_not_redownload_the_same_run():
 def test_github_mode_requires_repository_and_token(repo, token):
     with pytest.raises(ValueError):
         exporter.GitHubSource(repo, token)
+
+
+def test_empty_settings_fall_back_to_defaults():
+    # docker compose transmet "" pour une variable de .env laissée vide.
+    assert exporter.settings({"SECURITY_EXPORTER_MODE": "", "REFRESH_SECONDS": ""}) == ("local", 30)
+    assert exporter.settings({"SECURITY_EXPORTER_MODE": "github"}) == ("github", 300)
+    assert exporter.settings({"REFRESH_SECONDS": "5"}) == ("local", 5)

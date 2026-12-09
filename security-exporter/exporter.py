@@ -201,13 +201,18 @@ def build_source(mode: str):
     raise ValueError(f"SECURITY_EXPORTER_MODE inconnu : {mode!r} (local | github)")
 
 
+def settings(env) -> tuple[str, int]:
+    """Mode et intervalle de rafraîchissement ; une variable vide (compose) = valeur par défaut."""
+    mode = (env.get("SECURITY_EXPORTER_MODE") or "local").strip().lower()
+    default = 300 if mode == "github" else 30
+    return mode, int(env.get("REFRESH_SECONDS") or default)
+
+
 def main() -> None:
     logging.basicConfig(level=os.environ.get("LOG_LEVEL", "INFO"),
                         format='{"time":"%(asctime)s","level":"%(levelname)s",'
                                '"logger":"%(name)s","message":"%(message)s"}')
-    mode = os.environ.get("SECURITY_EXPORTER_MODE", "local").strip().lower()
-    default_refresh = "300" if mode == "github" else "30"
-    interval = int(os.environ.get("REFRESH_SECONDS", default_refresh))
+    mode, interval = settings(os.environ)
     collector = SecurityCollector(build_source(mode), mode)
     REGISTRY.register(collector)
     port = int(os.environ.get("PORT", "9300"))
