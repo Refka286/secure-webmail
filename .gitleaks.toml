@@ -1,0 +1,15 @@
+# Configuration Gitleaks : on garde TOUTES les règles par défaut
+# et on n'ajoute que des exclusions strictement justifiées.
+# Règle d'or : ne jamais exclure app/ ni les workflows, sinon la démo 2
+# (fausse clé AWS) ne serait plus détectée.
+
+title = "secure-webmail gitleaks config"
+
+[extend]
+useDefault = true
+
+[allowlist]
+description = "Fichiers de modèle sans vraie valeur"
+paths = [
+  '''^\.env\.example$''',
+]

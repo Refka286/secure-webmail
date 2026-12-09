@@ -1,0 +1,6 @@
+# Fins de ligne LF dans le dépôt (conteneurs Linux + runners GitHub),
+# CRLF uniquement pour les scripts PowerShell exécutés sous Windows.
+* text=auto eol=lf
+*.ps1 text eol=crlf
+*.pdf binary
+*.png binary

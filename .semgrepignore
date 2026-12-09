@@ -1,0 +1,13 @@
+# Fichiers exclus de l'analyse Semgrep.
+# On exclut uniquement ce qui n'est pas du code de production.
+# Le code applicatif (app/webmail/) n'est JAMAIS exclu.
+
+.git/
+.venv/
+venv/
+__pycache__/
+security-reports/
+docs/
+load/
+# Les tests utilisent volontairement des mots de passe factices
+app/tests/
